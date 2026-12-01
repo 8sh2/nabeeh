@@ -1,0 +1,18 @@
+{
+  "name": "nabeeh",
+  "version": "2.0.0",
+  "description": "نبيه - نظام المراقبة الذكي لبيئات العمل",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.2.17",
+    "express": "^5.1.0",
+    "pg": "^8.13.1"
+  }
+}

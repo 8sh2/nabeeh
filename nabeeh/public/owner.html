@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>لوحة خدمة العملاء | نبيه</title>
+  <meta name="theme-color" content="#0b0614" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2314082a'/%3E%3Cpath d='M8 32c6-10 14-16 24-16s18 6 24 16c-6 10-14 16-24 16S14 42 8 32z' fill='none' stroke='%23c084fc' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='8' fill='%23a855f7'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/style.css" />
+  <script defer src="/js/common.js"></script>
+  <script defer src="/js/owner.js"></script>
+</head>
+<body class="owner-body">
+  <div class="bg"><span class="orb o1"></span><span class="orb o2"></span><span class="orb o3"></span></div>
+  <main class="main owner-main">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo"><svg viewBox="0 0 64 64"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e9d5ff"/><stop offset="1" stop-color="#a855f7"/></linearGradient></defs><path d="M6 32c7-11 15-17 26-17s19 6 26 17c-7 11-15 17-26 17S13 43 6 32z" fill="none" stroke="url(#lg)" stroke-width="4"/><circle cx="32" cy="32" r="9" fill="url(#lg)"/><circle cx="35" cy="29" r="3" fill="#14082a"/></svg></div>
+        <div class="brand-text"><h1>نبيه</h1><small>لوحة خدمة العملاء – إدارة الشركات والاشتراكات</small></div>
+      </div>
+      <div class="top-actions">
+        <button class="btn ghost small" id="btnPass">🔑 تغيير الرمز</button>
+        <button class="btn ghost small" id="btnLogout">🚪 خروج</button>
+      </div>
+    </header>
+
+    <div class="stats">
+      <div class="stat glass"><div class="stat-ico">🏢</div><div><b id="stCompanies">0</b><span>شركة</span></div></div>
+      <div class="stat glass"><div class="stat-ico">✅</div><div><b id="stActive">0</b><span>اشتراك فعال</span></div></div>
+      <div class="stat glass danger"><div class="stat-ico">⏳</div><div><b id="stExpired">0</b><span>منتهي أو موقوف</span></div></div>
+      <div class="stat glass"><div class="stat-ico">👥</div><div><b id="stEmployees">0</b><span>موظف مسجل</span></div></div>
+    </div>
+
+    <div class="card glass">
+      <div class="card-head wrap">
+        <h3>🏢 الشركات المشتركة</h3>
+        <div class="filters">
+          <input id="search" class="search" placeholder="🔍 بحث باسم الشركة أو الجوال..." />
+          <button class="btn primary" id="btnNew">＋ شركة جديدة</button>
+        </div>
+      </div>
+      <div id="companies" class="company-list"></div>
+    </div>
+  </main>
+
+  <div class="modal" id="modal" hidden>
+    <div class="modal-box glass">
+      <button class="modal-x" id="modalX">✕</button>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+  <div id="toasts"></div>
+</body>
+</html>

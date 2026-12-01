@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>نبيه | نظام المراقبة الذكي</title>
+  <meta name="description" content="نبيه - نظام مراقبة ذكي يتعرف على الموظفين بالوجه ويحسب مرات الدخول وينبهك عند ظهور شخص غريب" />
+  <meta name="theme-color" content="#0b0614" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23c084fc'/%3E%3Cstop offset='1' stop-color='%237c3aed'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%2314082a'/%3E%3Cpath d='M8 32c6-10 14-16 24-16s18 6 24 16c-6 10-14 16-24 16S14 42 8 32z' fill='none' stroke='url(%23g)' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='8' fill='url(%23g)'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+  <script defer src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1/dist/face-api.js"></script>
+  <script defer src="/js/common.js"></script>
+  <script defer src="/js/app.js"></script>
+</head>
+<body>
+  <div class="bg"><span class="orb o1"></span><span class="orb o2"></span><span class="orb o3"></span></div>
+
+  <!-- ============ الشريط الجانبي ============ -->
+  <aside class="sidebar glass">
+    <div class="brand">
+      <div class="logo">
+        <svg viewBox="0 0 64 64"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e9d5ff"/><stop offset="1" stop-color="#a855f7"/></linearGradient></defs><path d="M6 32c7-11 15-17 26-17s19 6 26 17c-7 11-15 17-26 17S13 43 6 32z" fill="none" stroke="url(#lg)" stroke-width="4"/><circle cx="32" cy="32" r="9" fill="url(#lg)"/><circle cx="35" cy="29" r="3" fill="#14082a"/></svg>
+      </div>
+      <div class="brand-text">
+        <h1>نبيه</h1>
+        <small>عينك الذكية على مكان العمل</small>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <button class="nav-btn active" data-view="dashboard"><span class="ico">📊</span><span>لوحة التحكم</span></button>
+      <button class="nav-btn" data-view="camera"><span class="ico">🎥</span><span>المراقبة المباشرة</span></button>
+      <button class="nav-btn" data-view="employees"><span class="ico">👥</span><span>الموظفين</span></button>
+      <button class="nav-btn" data-view="logs"><span class="ico">📋</span><span>سجل الدخول</span></button>
+      <button class="nav-btn" data-view="alerts"><span class="ico">🚨</span><span>التنبيهات</span><b class="badge" id="alertBadge" hidden>0</b></button>
+      <button class="nav-btn" data-view="assistant"><span class="ico">🤖</span><span>المساعد الذكي</span></button>
+      <button class="nav-btn mgr-only" data-view="users"><span class="ico">🔐</span><span>المستخدمين</span></button>
+      <button class="nav-btn" data-view="settings"><span class="ico">⚙️</span><span>الإعدادات</span></button>
+    </nav>
+
+    <div class="sys-status">
+      <div class="account">
+        <b id="accCompany">—</b>
+        <small id="accUser">—</small>
+        <small id="accSub" class="tag ok">—</small>
+        <button class="btn ghost small" id="btnLogout">🚪 تسجيل الخروج</button>
+      </div>
+      <div class="st" id="status-model"><i class="dot loading"></i><span>جاري التحميل...</span></div>
+      <div class="st" id="status-cam"><i class="dot off"></i><span>الكاميرا متوقفة</span></div>
+      <div class="st" id="status-net"><i class="dot loading"></i><span>جاري الاتصال...</span></div>
+    </div>
+  </aside>
+
+  <!-- ============ المحتوى ============ -->
+  <main class="main">
+    <header class="topbar">
+      <div>
+        <h2 id="viewTitle">لوحة التحكم</h2>
+        <small id="today" class="muted"></small>
+      </div>
+      <div class="top-actions">
+        <span class="live-pill" id="livePill"><i></i> متوقف</span>
+        <span class="clock" id="clock">--:--</span>
+        <button class="icon-btn bell" data-go="alerts" title="التنبيهات">🔔<b class="badge" id="bellBadge" hidden>0</b></button>
+      </div>
+    </header>
+
+    <!-- لوحة التحكم -->
+    <section class="view active" id="view-dashboard">
+      <div class="hero glass">
+        <div>
+          <h2>مرحباً بك في <span class="grad">نبيه</span> 👁️</h2>
+          <p>يتعرف على موظفيك بالوجه، يحسب كم مرة دخل كل شخص في اليوم والأسبوع، وينبهك فوراً لو ظهر شخص غريب.</p>
+        </div>
+        <div class="hero-actions">
+          <button class="btn primary" data-go="camera" data-start="1">▶ تشغيل المراقبة</button>
+          <button class="btn ghost" data-go="employees">＋ إضافة موظف</button>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat glass"><div class="stat-ico">🟢</div><div><b id="statPresent">0</b><span>حضروا اليوم</span></div></div>
+        <div class="stat glass"><div class="stat-ico">🚪</div><div><b id="statEntries">0</b><span>مرات الدخول اليوم</span></div></div>
+        <div class="stat glass danger"><div class="stat-ico">🚨</div><div><b id="statStrangers">0</b><span>غرباء اليوم</span></div></div>
+        <div class="stat glass"><div class="stat-ico">👥</div><div><b id="statEmployees">0</b><span>موظف مسجل</span></div></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card glass">
+          <div class="card-head"><h3>حركة الدخول – آخر 7 أيام</h3>
+            <div class="legend"><span><i class="lg-p"></i>دخول موظفين</span><span><i class="lg-r"></i>غرباء</span></div>
+          </div>
+          <canvas id="weekChart"></canvas>
+        </div>
+        <div class="card glass">
+          <div class="card-head"><h3>⭐ تحت التركيز</h3><small class="muted">موظفين تراقبهم أكثر</small></div>
+          <div id="focusList" class="list"></div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card glass">
+          <div class="card-head"><h3>آخر النشاطات</h3></div>
+          <div id="recentList" class="list"></div>
+        </div>
+        <div class="card glass">
+          <div class="card-head"><h3>🏆 الأكثر حضوراً هذا الأسبوع</h3></div>
+          <div id="topList" class="list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- المراقبة المباشرة -->
+    <section class="view" id="view-camera">
+      <div class="cam-layout">
+        <div class="card glass cam-main">
+          <div class="cam-toolbar">
+            <select id="camSelect"><option value="">الكاميرا الافتراضية</option></select>
+            <button class="btn primary" id="btnCam">▶ تشغيل الكاميرا</button>
+            <button class="btn ghost" id="btnFull" title="ملء الشاشة">⛶</button>
+            <span class="chip">الوجوه: <b id="faceCount">0</b></span>
+          </div>
+          <div class="stage" id="stage">
+            <video id="video" playsinline muted></video>
+            <canvas id="overlay"></canvas>
+            <div class="scanline"></div>
+            <div class="stage-banner" id="stageBanner" hidden></div>
+            <div class="stage-empty" id="stageEmpty">
+              <div class="big-eye">👁️</div>
+              <p>الكاميرا متوقفة</p>
+              <button class="btn primary" id="btnCam2">▶ ابدأ المراقبة</button>
+            </div>
+          </div>
+        </div>
+        <div class="cam-side">
+          <div class="card glass">
+            <div class="card-head"><h3>الوجوه أمام الكاميرا الآن</h3></div>
+            <div id="liveFaces" class="list"></div>
+          </div>
+          <div class="card glass">
+            <div class="card-head"><h3>الأحداث المباشرة</h3></div>
+            <div id="feed" class="list feed"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- الموظفين -->
+    <section class="view" id="view-employees">
+      <div class="emp-layout">
+        <div class="card glass">
+          <div class="card-head"><h3 id="empFormTitle">إضافة موظف جديد</h3></div>
+          <form id="empForm" autocomplete="off">
+            <input type="hidden" id="editId" />
+            <label>اسم الموظف<input id="empName" required placeholder="مثال: محمد العتيبي" /></label>
+            <div class="row2">
+              <label>الوظيفة<input id="empJob" placeholder="محاسب" /></label>
+              <label>القسم<input id="empDept" placeholder="المالية" /></label>
+            </div>
+            <label class="check"><input type="checkbox" id="empFocus" /> <span>⭐ مراقبة مركزة (تنبيه خاص كل ما يظهر)</span></label>
+
+            <div class="photo-zone">
+              <label class="drop" for="empFiles">
+                <span>🖼️ ارفع صور وجه الموظف</span>
+                <small>يفضل 3-5 صور واضحة بزوايا مختلفة</small>
+              </label>
+              <input type="file" id="empFiles" accept="image/*" multiple hidden />
+              <button type="button" class="btn ghost" id="btnCapture">📸 التقاط من الكاميرا</button>
+            </div>
+            <div id="pendingThumbs" class="thumbs"></div>
+            <p class="muted small" id="pendingInfo">لم تتم إضافة أي صورة بعد</p>
+
+            <div class="form-actions">
+              <button type="submit" class="btn primary">💾 حفظ الموظف</button>
+              <button type="button" class="btn ghost" id="btnCancelEdit" hidden>إلغاء</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card glass">
+          <div class="card-head">
+            <h3>الموظفين المسجلين <span class="chip" id="empCount">0</span></h3>
+            <input id="empSearch" class="search" placeholder="🔍 بحث..." />
+          </div>
+          <div id="empGrid" class="emp-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- السجل -->
+    <section class="view" id="view-logs">
+      <div class="card glass">
+        <div class="card-head wrap">
+          <h3>سجل الدخول</h3>
+          <div class="filters">
+            <select id="logEmp"><option value="">كل الموظفين</option></select>
+            <select id="logRange">
+              <option value="today">اليوم</option>
+              <option value="yesterday">أمس</option>
+              <option value="week" selected>آخر 7 أيام</option>
+              <option value="month">آخر 30 يوم</option>
+              <option value="all">آخر 60 يوم</option>
+            </select>
+            <button class="btn ghost" id="btnCsv">⬇ تصدير Excel (CSV)</button>
+          </div>
+        </div>
+        <div class="log-summary" id="logSummary"></div>
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>الموظف</th><th>القسم</th><th>التاريخ</th><th>الوقت</th><th>الحالة</th></tr></thead>
+            <tbody id="logBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- التنبيهات -->
+    <section class="view" id="view-alerts">
+      <div class="card glass">
+        <div class="card-head wrap">
+          <h3>🚨 تنبيهات الأشخاص الغرباء</h3>
+          <div class="filters">
+            <button class="btn ghost mgr-only" id="btnClearAlerts">🗑 مسح كل التنبيهات</button>
+          </div>
+        </div>
+        <div id="alertGrid" class="alert-grid"></div>
+      </div>
+    </section>
+
+    <!-- المساعد -->
+    <section class="view" id="view-assistant">
+      <div class="card glass chat-card">
+        <div class="card-head">
+          <h3>🤖 مساعد نبيه</h3>
+          <button class="btn ghost small" id="btnSpeak" title="قراءة الردود بصوت">🔇 الصوت</button>
+        </div>
+        <div id="chat" class="chat"></div>
+        <div class="chips" id="chips">
+          <button>ملخص اليوم</button>
+          <button>مين حضر اليوم؟</button>
+          <button>مين غاب اليوم؟</button>
+          <button>كم غريب هذا الأسبوع؟</button>
+          <button>مين تأخر اليوم؟</button>
+          <button>مين أكثر واحد دخل هالأسبوع؟</button>
+          <button>شغل الكاميرا</button>
+          <button>وش تقدر تسوي؟</button>
+        </div>
+        <form id="chatForm" class="chat-form">
+          <input id="chatInput" placeholder="اسألني... مثال: كم مرة دخل محمد هالأسبوع؟" autocomplete="off" />
+          <button type="button" class="icon-btn" id="btnMic" title="تحدث">🎙️</button>
+          <button type="submit" class="btn primary">إرسال</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- المستخدمين (للمدير) -->
+    <section class="view" id="view-users">
+      <div class="emp-layout">
+        <div class="card glass">
+          <div class="card-head"><h3>＋ إضافة حساب</h3></div>
+          <form id="userForm" autocomplete="off">
+            <label>الاسم<input id="uName" placeholder="مثال: سعد – موظف الاستقبال" /></label>
+            <label>اسم المستخدم<input id="uUsername" dir="ltr" required placeholder="saad" /></label>
+            <label>الصلاحية
+              <select id="uRole">
+                <option value="admin">أدمن – تشغيل المراقبة وإدارة الموظفين</option>
+                <option value="manager">مدير – صلاحيات كاملة</option>
+              </select>
+            </label>
+            <p class="muted small">بيتم إنشاء رمز دخول تلقائياً وتعطيه للشخص.</p>
+            <div class="form-actions"><button class="btn primary" type="submit">إنشاء الحساب</button></div>
+          </form>
+          <div class="roles-help">
+            <p class="small"><span class="tag late">مدير</span> كل شي: الإعدادات، الحسابات، حذف الموظفين والسجلات.</p>
+            <p class="small"><span class="tag ok">أدمن</span> تشغيل الكاميرا، إضافة وتعديل الموظفين، السجلات، التنبيهات، والمساعد.</p>
+          </div>
+        </div>
+        <div class="card glass">
+          <div class="card-head"><h3>🔐 حسابات الشركة</h3></div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>الاسم</th><th>اسم المستخدم</th><th>الصلاحية</th><th>آخر دخول</th><th>الحالة</th><th></th></tr></thead>
+              <tbody id="usersBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- الإعدادات -->
+    <section class="view" id="view-settings">
+      <div class="grid-2">
+        <div class="card glass">
+          <div class="card-head"><h3>🎯 دقة التعرف</h3><small class="muted admin-only">🔒 يغيرها المدير</small></div>
+          <div class="setting">
+            <label>صرامة التعرف على الوجه: <b id="thVal"></b></label>
+            <input type="range" id="setThreshold" min="0.35" max="0.65" step="0.01" />
+            <small class="muted">رقم أقل = تطابق أصرم (أخطاء أقل لكن قد لا يتعرف أحياناً). المقترح 0.50</small>
+          </div>
+          <div class="setting">
+            <label>سرعة الفحص (كل <b id="ivVal"></b> ملّي ثانية)</label>
+            <input type="range" id="setInterval" min="150" max="1500" step="50" />
+            <small class="muted">أسرع = أدق لكن يستهلك الجهاز أكثر</small>
+          </div>
+          <div class="setting">
+            <label>عدد الإطارات قبل إطلاق إنذار الغريب</label>
+            <input type="number" id="setFrames" min="2" max="20" />
+            <small class="muted">يمنع الإنذارات الكاذبة من لقطة عابرة</small>
+          </div>
+        </div>
+
+        <div class="card glass">
+          <div class="card-head"><h3>🚪 قواعد الدخول</h3></div>
+          <div class="setting">
+            <label>يُحسب دخول جديد إذا غاب الشخص عن الكاميرا أكثر من (دقيقة)</label>
+            <input type="number" id="setCooldown" min="1" max="600" />
+          </div>
+          <div class="setting">
+            <label>بداية الدوام (للتأخير)</label>
+            <input type="time" id="setWorkStart" />
+          </div>
+          <div class="setting">
+            <label class="check"><input type="checkbox" id="setSound" /> <span>🔊 صوت الإنذارات</span></label>
+            <label class="check"><input type="checkbox" id="setVoice" /> <span>🗣️ الإعلان الصوتي (يقول اسم الموظف وينبه من الغريب)</span></label>
+            <label class="check"><input type="checkbox" id="setNotify" /> <span>🔔 إشعارات المتصفح</span></label>
+            <button class="btn ghost small" id="btnTestSound">تجربة الصوت</button>
+          </div>
+        </div>
+
+        <div class="card glass">
+          <div class="card-head"><h3>👤 حسابي</h3></div>
+          <p class="small" id="accInfo"></p>
+          <div class="btn-row">
+            <button class="btn ghost" id="btnPass">🔑 تغيير الرمز</button>
+            <button class="btn ghost" id="btnTestNotify">🔔 تجربة الإشعارات</button>
+          </div>
+          <div class="btn-row mgr-only">
+            <button class="btn ghost" id="btnExport">⬇ تصدير نسخة احتياطية</button>
+            <button class="btn danger" id="btnClearLogs">مسح سجل الدخول</button>
+          </div>
+        </div>
+
+        <div class="card glass">
+          <div class="card-head"><h3>ℹ️ عن نبيه</h3></div>
+          <p class="muted small">بيانات شركتك (الموظفين، بصمات الوجه، السجلات، التنبيهات) محفوظة على خادم نبيه ومتاحة لحسابات شركتك فقط، وتتزامن بين كل الأجهزة. تحليل الوجوه نفسه يتم داخل الجهاز اللي عليه الكاميرا.</p>
+          <p class="muted small">🔊 الصوت والإشعارات إعدادات خاصة بهذا الجهاز. باقي الإعدادات للشركة كاملة ويغيرها المدير فقط.</p>
+          <p class="muted small">⚖️ تنبيه: احرص على إبلاغ الموظفين بوجود نظام مراقبة والحصول على موافقتهم حسب الأنظمة المعمول بها في بلدك.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- شاشة إيقاف الاشتراك -->
+  <div class="blocked" id="blocked" hidden>
+    <div class="auth-card glass">
+      <div class="big-eye">🔒</div>
+      <h2 id="blockedTitle">انتهى الاشتراك</h2>
+      <p class="muted" id="blockedMsg">تواصل مع خدمة العملاء للتجديد.</p>
+      <div class="contact" id="blockedContact"></div>
+      <button class="btn ghost small" onclick="logout()">🚪 تسجيل الخروج</button>
+    </div>
+  </div>
+
+  <!-- شاشة التحميل -->
+  <div class="loading-screen" id="loadingScreen"><div class="big-eye">👁️</div><p>جاري تحميل بيانات الشركة...</p></div>
+
+  <!-- نافذة منبثقة -->
+  <div class="modal" id="modal" hidden>
+    <div class="modal-box glass">
+      <button class="modal-x" id="modalX">✕</button>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <div id="toasts"></div>
+</body>
+</html>
