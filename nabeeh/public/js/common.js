@@ -70,5 +70,21 @@ document.addEventListener('click', e => {
   const c = e.target.closest('[data-copy]');
   if (c) copyText(c.dataset.copy);
 });
+// شعار المنصة: يظهر فوراً من الذاكرة ثم يتحدث من الخادم
+const LOGO_KEY = 'nabeeh_logo';
+function setLogo(logo) {
+  if (!logo) return;
+  $$('.logo').forEach(el => { el.innerHTML = `<img src="${logo}" alt="الشعار">`; });
+  const l = $('link[rel=icon]'); if (l) l.href = logo;
+}
+function applyBranding() {
+  setLogo(localStorage.getItem(LOGO_KEY));
+  fetch('/api/branding').then(r => r.json()).then(b => {
+    if (b.logo) { localStorage.setItem(LOGO_KEY, b.logo); setLogo(b.logo); }
+    else if (localStorage.getItem(LOGO_KEY)) { localStorage.removeItem(LOGO_KEY); location.reload(); }
+  }).catch(() => { });
+}
+document.addEventListener('DOMContentLoaded', applyBranding);
+
 const fmtDay = t => t ? new Date(t).toLocaleDateString('ar-SA-u-ca-gregory-nu-latn', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 const daysLeft = t => Math.ceil((t - Date.now()) / 86400000);

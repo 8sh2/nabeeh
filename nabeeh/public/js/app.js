@@ -12,8 +12,8 @@ const DAY = 86400000;
 const AVATAR = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%232e1065'/%3E%3Ccircle cx='32' cy='25' r='11' fill='%23a855f7'/%3E%3Cpath d='M12 56c3-11 11-16 20-16s17 5 20 16' fill='%23a855f7'/%3E%3C/svg%3E";
 const STRANGER_IMG = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%234c0519'/%3E%3Ctext x='32' y='42' font-size='30' text-anchor='middle' fill='%23f43f5e'%3E%3F%3C/text%3E%3C/svg%3E";
 
-const COMPANY_DEFAULTS = { threshold: 0.5, cooldown: 30, strangerFrames: 4, interval: 400, workStart: '08:00' };
-const PREF_DEFAULTS = { sound: true, notify: true, speak: false, voice: true };
+const COMPANY_DEFAULTS = { threshold: 0.5, cooldown: 30, strangerFrames: 3, interval: 200, workStart: '08:00' };
+const PREF_DEFAULTS = { sound: true, notify: true, speak: false, voice: true, mirror: true };
 const VISION_CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10';
 const BODY_MODEL = 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite';
 const C_EMP = '#22c55e', C_STRANGER = '#f43f5e', C_UNKNOWN = '#fbbf24';
@@ -226,7 +226,7 @@ function setStatus(kind, state, text) {
 }
 
 /* ================= نماذج الذكاء الاصطناعي ================= */
-let modelsReady = false, matcher = null;
+let modelsReady = false;
 async function loadModels() {
   setStatus('model', 'loading', 'جاري تحميل نماذج الذكاء...');
   if (typeof faceapi === 'undefined') { setStatus('model', 'error', 'تعذر تحميل مكتبة التعرف'); return; }
@@ -269,27 +269,41 @@ function detectBodies() {
   } catch (e) { return []; }
 }
 
-// الإعلان الصوتي بالعربي
+// الإعلان الصوتي بالعربي – نفضّل الصوت المثبت على الجهاز لأنه فوري (أصوات الإنترنت تتأخر)
 let arVoice = null;
-function pickVoice() { arVoice = speechSynthesis.getVoices().find(v => v.lang?.toLowerCase().startsWith('ar')) || null; }
+function pickVoice() {
+  const vs = speechSynthesis.getVoices().filter(v => v.lang?.toLowerCase().startsWith('ar'));
+  arVoice = vs.find(v => v.localService && /sa/i.test(v.lang)) || vs.find(v => v.localService) || vs[0] || null;
+}
 if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
 const lastSaid = new Map();
-function announce(text, key = text, gap = 30000) {
+function announce(text, key = text, gap = 30000, urgent = false) {
   if (!prefs.voice || !('speechSynthesis' in window)) return;
   if (Date.now() - (lastSaid.get(key) || 0) < gap) return;
   lastSaid.set(key, Date.now());
-  if (speechSynthesis.pending) speechSynthesis.cancel(); // لا نخلي الإعلانات تتراكم
+  if (urgent || speechSynthesis.pending) speechSynthesis.cancel(); // الإنذار يقطع أي كلام قبله
+  speechSynthesis.resume(); // يعالج تعليق Chrome
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'ar-SA'; if (arVoice) u.voice = arVoice; u.rate = 1;
+  u.lang = arVoice?.lang || 'ar-SA'; if (arVoice) u.voice = arVoice; u.rate = 1.1;
   speechSynthesis.speak(u);
 }
 
+// مطابقة الوجه: أقرب صورة لكل موظف (أدق من المتوسط) مع شرط فرق واضح عن ثاني أقرب موظف
+let gallery = [];
+const fdist = (a, b) => { let s = 0; for (let i = 0; i < 128; i++) { const d = a[i] - b[i]; s += d * d; } return Math.sqrt(s); };
 function buildMatcher() {
-  if (!modelsReady) return;
-  const labeled = db.employees
-    .filter(e => e.descriptors?.length)
-    .map(e => new faceapi.LabeledFaceDescriptors(e.id, e.descriptors.map(d => new Float32Array(d))));
-  matcher = labeled.length ? new faceapi.FaceMatcher(labeled, db.settings.threshold) : null;
+  gallery = db.employees.filter(e => e.descriptors?.length).map(e => ({ id: e.id, descs: e.descriptors.map(d => Float32Array.from(d)) }));
+}
+function identify(desc) {
+  let best = null, bd = 9, second = 9;
+  for (const g of gallery) {
+    let m = 9;
+    for (const d of g.descs) { const x = fdist(d, desc); if (x < m) m = x; }
+    if (m < bd) { second = bd; bd = m; best = g.id; } else if (m < second) second = m;
+  }
+  const th = db.settings.threshold;
+  const ok = bd < th && (second - bd > 0.04 || bd < th - 0.1);
+  return { id: ok ? best : null, dist: bd, strong: bd < th - 0.08 };
 }
 async function waitModels() {
   if (modelsReady) return true;
@@ -300,7 +314,7 @@ async function waitModels() {
 
 /* ================= الكاميرا والمراقبة ================= */
 const video = $('#video'), overlay = $('#overlay');
-let stream = null, running = false, busy = false, loopTimer = null, liveFaces = [], strangerTracks = [], wakeLock = null;
+let stream = null, running = false, busy = false, loopTimer = null, liveFaces = [], tracks = [], wakeLock = null;
 
 async function startCamera() {
   if (running) return true;
@@ -328,7 +342,9 @@ async function startCamera() {
     if (!modelsReady) await waitModels();
     loop();
     toast('🎥 بدأت المراقبة', 'success');
+    pickVoice();
     announce('تم تشغيل المراقبة', 'start', 0);
+    if (prefs.voice && 'speechSynthesis' in window && !arVoice) toast('⚠ ما فيه صوت عربي في جهازك، الإعلان الصوتي ممكن ما يشتغل. شوف الإعدادات ← تجربة الإعلان الصوتي', 'warn');
     return true;
   } catch (e) {
     console.error(e);
@@ -343,7 +359,7 @@ function stopCamera() {
   stream = null; video.srcObject = null;
   wakeLock?.release?.(); wakeLock = null;
   overlay.getContext('2d').clearRect(0, 0, overlay.width, overlay.height);
-  liveFaces = []; strangerTracks = [];
+  liveFaces = []; tracks = []; bodyTracks = [];
   renderLiveFaces();
   $('#stage').classList.remove('on');
   $('#stageBanner').hidden = true;
@@ -373,19 +389,22 @@ async function populateCams() {
   } catch (e) { }
 }
 
+/* ---------- حلقة الكشف (تحدث الأهداف) + حلقة الرسم (سلسة 60 إطار) ---------- */
+let lastDetectMs = 0;
 async function loop() {
   if (!running) return;
+  const t0 = performance.now();
   if (modelsReady && video.readyState >= 2 && !busy) {
     busy = true;
     try {
       const bodies = detectBodies();
       let res = await faceapi
-        .detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 512, scoreThreshold: 0.35 }))
+        .detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.4 }))
         .withFaceLandmarks()
         .withFaceDescriptors();
       // لو الكاشف السريع ما لقى وجه (إضاءة ضعيفة / وجه بعيد) نجرب الكاشف الأدق
-      if (!res.length && (bodies.length || ++emptyFrames % 3 === 0)) {
-        res = await faceapi.detectAllFaces(video, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.35 })).withFaceLandmarks().withFaceDescriptors();
+      if (!res.length && (bodies.length || ++emptyFrames % 4 === 0)) {
+        res = await faceapi.detectAllFaces(video, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.4 })).withFaceLandmarks().withFaceDescriptors();
       }
       if (running) processDetections(res, bodies);
       detectErrors = 0;
@@ -395,110 +414,260 @@ async function loop() {
     }
     busy = false;
   }
-  loopTimer = setTimeout(loop, db.settings.interval);
+  lastDetectMs = Math.round(performance.now() - t0);
+  loopTimer = setTimeout(loop, Math.max(15, db.settings.interval - lastDetectMs));
 }
 
-function processDetections(res, bodies = []) {
-  const W = video.videoWidth, H = video.videoHeight;
-  if (overlay.width !== W || overlay.height !== H) { overlay.width = W; overlay.height = H; }
-  const ctx = overlay.getContext('2d');
-  ctx.clearRect(0, 0, W, H);
-  const now = Date.now();
-  const faces = [];
-  for (const r of res) {
-    const box = r.detection.box;
-    let emp = null, dist = 1;
-    if (matcher) {
-      const m = matcher.findBestMatch(r.descriptor);
-      if (m.label !== 'unknown') { emp = empById(m.label); dist = m.distance; }
-    }
-    if (emp) {
-      const conf = Math.max(0, Math.round((1 - dist) * 100));
-      onEmployeeSeen(emp, now);
-      faces.push({ emp, conf, box });
-    } else {
-      handleStranger(r, now);
-      faces.push({ emp: null, box });
-    }
-  }
+const iou = (a, b) => {
+  const x1 = Math.max(a.x, b.x), y1 = Math.max(a.y, b.y), x2 = Math.min(a.x + a.width, b.x + b.width), y2 = Math.min(a.y + a.height, b.y + b.height);
+  const i = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  return i / (a.width * a.height + b.width * b.height - i || 1);
+};
+let bodyTracks = [];
 
-  // حدود الجسم: أخضر للموظف، أحمر للغريب، أصفر لو الوجه مو واضح
+function processDetections(res, bodies = []) {
+  const W = video.videoWidth, now = Date.now(), used = new Set(), minFace = Math.max(36, W * 0.035);
+  for (const r of res) {
+    const bx = r.detection.box, b = { x: bx.x, y: bx.y, width: bx.width, height: bx.height };
+    // ربط الوجه بنفس الشخص من الإطارات السابقة
+    let t = null, bi = 0.15;
+    for (const tr of tracks) { if (used.has(tr)) continue; const v = iou(tr.box, b); if (v > bi) { bi = v; t = tr; } }
+    if (!t) t = tracks.find(tr => !used.has(tr) && now - tr.last < 1500 && fdist(tr.desc, r.descriptor) < 0.45) || null;
+    if (!t) { t = { key: uid(), votes: [], alerted: false, born: now, state: 'pending', disp: { ...b }, lockAt: 0 }; tracks.push(t); }
+    used.add(t);
+    Object.assign(t, { box: b, last: now, desc: r.descriptor, det: r, pts: r.landmarks.positions.map(p => ({ x: p.x, y: p.y })) });
+    t.small = b.width < minFace;
+    const m = t.small ? { id: null, dist: 9 } : identify(r.descriptor);
+    t.votes.push(t.small ? '?' : (m.id || 'x')); if (t.votes.length > 7) t.votes.shift();
+    if (m.id) t.dist = m.dist;
+    decide(t, m, now);
+  }
+  tracks = tracks.filter(t => now - t.last < 2500);
+  // الأجسام: نربطها بالإطارات السابقة عشان الحركة تكون ناعمة
+  const usedB = new Set();
   for (const b of bodies) {
-    const inside = faces.filter(f => {
-      const cx = f.box.x + f.box.width / 2, cy = f.box.y + f.box.height / 2;
-      return cx >= b.x && cx <= b.x + b.width && cy >= b.y && cy <= b.y + b.height;
-    });
-    const stranger = inside.some(f => !f.emp), emp = inside.find(f => f.emp)?.emp;
-    const color = stranger ? C_STRANGER : emp ? C_EMP : C_UNKNOWN;
-    const label = stranger ? '⚠ غريب' : emp ? `✓ موظف: ${emp.name}` : '… جاري التعرف';
-    drawBody(ctx, b, color, label, W);
+    let bt = null, bi = 0.2;
+    for (const x of bodyTracks) { if (usedB.has(x)) continue; const v = iou(x.box, b); if (v > bi) { bi = v; bt = x; } }
+    if (!bt) { bt = { disp: { ...b }, born: now }; bodyTracks.push(bt); }
+    usedB.add(bt); bt.box = b; bt.last = now;
   }
-  // حدود الوجه
-  for (const f of faces) {
-    if (f.emp) drawBox(ctx, f.box, C_EMP, `${f.emp.focus ? '⭐ ' : ''}${f.emp.name} · ${f.conf}%`, true, W);
-    else drawBox(ctx, f.box, C_STRANGER, '⚠ شخص غريب', true, W);
-  }
-  strangerTracks = strangerTracks.filter(t => now - t.last < 8000);
-  liveFaces = faces;
+  bodyTracks = bodyTracks.filter(b => now - b.last < 800);
+
+  const visible = tracks.filter(t => now - t.last < 600);
+  liveFaces = visible.map(t => ({ state: t.state, emp: t.state === 'emp' ? empById(t.empId) : null, conf: confOf(t) }));
   renderLiveFaces();
-  $('#faceCount').textContent = res.length;
+  $('#faceCount').textContent = visible.length;
+  $('#speedVal').textContent = lastDetectMs || '—';
 
   const banner = $('#stageBanner');
-  const focused = faces.filter(f => f.emp?.focus).map(f => f.emp.name);
-  const strangers = faces.filter(f => !f.emp).length;
+  const focused = liveFaces.filter(f => f.emp?.focus).map(f => f.emp.name);
+  const strangers = liveFaces.filter(f => f.state === 'stranger').length;
   if (strangers) { banner.hidden = false; banner.className = 'stage-banner danger'; banner.textContent = `🚨 ${strangers === 1 ? 'شخص غريب' : strangers + ' أشخاص غرباء'} أمام الكاميرا`; }
   else if (focused.length) { banner.hidden = false; banner.className = 'stage-banner'; banner.textContent = `⭐ تحت التركيز: ${focused.join('، ')}`; }
   else banner.hidden = true;
 }
+const confOf = t => t.state === 'emp' && t.dist != null ? Math.max(1, Math.min(99, Math.round((1 - t.dist) * 100))) : 0;
 
-function drawBody(ctx, b, color, label, W) {
-  const lw = Math.max(2, W / 420), c = Math.min(b.width, b.height) * 0.12;
+// قرار الهوية بالتصويت على آخر 7 إطارات = دقة أعلى وبدون إنذارات كاذبة
+function decide(t, m, now) {
+  const cnt = {}; t.votes.forEach(v => cnt[v] = (cnt[v] || 0) + 1);
+  const top = Object.entries(cnt).filter(([k]) => k !== 'x' && k !== '?').sort((a, b) => b[1] - a[1])[0];
+  const prev = t.state;
+  if ((m.id && m.strong) || (top && top[1] >= 2)) {
+    t.state = 'emp'; t.empId = (m.id && m.strong) ? m.id : top[0];
+    if (prev !== 'emp') t.lockAt = now;
+    const emp = empById(t.empId); if (emp) onEmployeeSeen(emp, now);
+    return;
+  }
+  if (prev === 'emp' && top) return;
+  const unknown = cnt.x || 0;
+  if (unknown >= db.settings.strangerFrames && !(top && top[1] >= 1 && unknown < 5)) {
+    t.state = 'stranger';
+    if (prev !== 'stranger') t.lockAt = now;
+    if (!t.alerted) { t.alerted = true; raiseStranger(t, now); }
+    else announce('تنبيه، شخص غريب أمام الكاميرا', 'stranger', 20000, true);
+    return;
+  }
+  if (prev !== 'stranger') t.state = 'pending';
+}
+
+/* ---------- الرسم: واجهة رؤية حاسوبية متحركة ---------- */
+const photoCache = new Map();
+function empImg(emp) {
+  if (!emp?.photo) return null;
+  let im = photoCache.get(emp.id);
+  if (!im || im.src !== emp.photo) { im = new Image(); im.src = emp.photo; photoCache.set(emp.id, im); }
+  return im.complete ? im : null;
+}
+const lerp = (a, b, k) => a + (b - a) * k;
+function ease(d, b, k = 0.35) { d.x = lerp(d.x, b.x, k); d.y = lerp(d.y, b.y, k); d.width = lerp(d.width, b.width, k); d.height = lerp(d.height, b.height, k); }
+
+function renderFrame() {
+  requestAnimationFrame(renderFrame);
+  if (!running || !video.videoWidth) return;
+  const W = video.videoWidth, H = video.videoHeight;
+  if (overlay.width !== W || overlay.height !== H) { overlay.width = W; overlay.height = H; }
+  const ctx = overlay.getContext('2d'), now = Date.now(), T = performance.now() / 1000;
+  ctx.clearRect(0, 0, W, H);
+  const M = b => prefs.mirror ? { x: W - b.x - b.width, y: b.y, width: b.width, height: b.height } : b;
+  const MP = p => prefs.mirror ? { x: W - p.x, y: p.y } : p;
+  const S = W / 1000; // مقياس الخطوط والسماكة
+  const visible = tracks.filter(t => now - t.last < 600);
+
+  // 1) الأجسام
+  for (const bt of bodyTracks) {
+    ease(bt.disp, bt.box, 0.3);
+    const inside = visible.filter(t => { const cx = t.box.x + t.box.width / 2, cy = t.box.y + t.box.height / 2; return cx >= bt.box.x && cx <= bt.box.x + bt.box.width && cy >= bt.box.y && cy <= bt.box.y + bt.box.height; });
+    const st = inside.find(t => t.state === 'stranger') ? 'stranger' : inside.find(t => t.state === 'emp') ? 'emp' : 'pending';
+    const emp = st === 'emp' ? empById(inside.find(t => t.state === 'emp').empId) : null;
+    drawBodyHUD(ctx, M(bt.disp), st, emp, S, T);
+  }
+  // 2) الوجوه
+  for (const t of visible) {
+    ease(t.disp, t.box, 0.45);
+    const emp = t.state === 'emp' ? empById(t.empId) : null;
+    drawFaceHUD(ctx, M(t.disp), t, emp, S, T, now, MP);
+  }
+  // 3) شريط المعلومات
   ctx.save();
-  ctx.strokeStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 14;
-  ctx.lineWidth = lw; ctx.setLineDash([lw * 5, lw * 3]); ctx.globalAlpha = 0.8;
-  ctx.strokeRect(b.x, b.y, b.width, b.height);
-  ctx.setLineDash([]); ctx.globalAlpha = 1; ctx.lineWidth = lw * 2.2;
-  const { x, y, width: w, height: h } = b;
-  ctx.beginPath();
-  [[x, y + c, x, y, x + c, y], [x + w - c, y, x + w, y, x + w, y + c], [x + w, y + h - c, x + w, y + h, x + w - c, y + h], [x + c, y + h, x, y + h, x, y + h - c]]
-    .forEach(([a, bb, d, e, f, g]) => { ctx.moveTo(a, bb); ctx.lineTo(d, e); ctx.lineTo(f, g); });
-  ctx.stroke();
-  ctx.fillStyle = color; ctx.globalAlpha = 0.08; ctx.fillRect(x, y, w, h); ctx.globalAlpha = 1;
-  ctx.shadowBlur = 0;
-  const fs = Math.max(13, Math.round(W / 50));
-  ctx.font = `bold ${fs}px Cairo, sans-serif`; ctx.direction = 'rtl';
-  const tw = ctx.measureText(label).width + fs, ly = Math.min(y + h - fs * 1.5, H_SAFE(ctx) - fs * 1.5);
-  ctx.fillStyle = color; ctx.globalAlpha = 0.9;
-  ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x + w - tw, ly, tw, fs * 1.5, fs / 3) : ctx.rect(x + w - tw, ly, tw, fs * 1.5); ctx.fill();
-  ctx.globalAlpha = 1; ctx.fillStyle = color === C_UNKNOWN ? '#2b1600' : '#fff';
-  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-  ctx.fillText(label, x + w - fs / 2, ly + fs * 0.78);
+  ctx.font = `bold ${Math.round(15 * S)}px Cairo, monospace`; ctx.direction = 'ltr'; ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(10,4,24,.55)'; ctx.fillRect(14 * S, H - 40 * S, 330 * S, 28 * S);
+  ctx.fillStyle = '#e9d5ff';
+  ctx.fillText(`NABEEH AI VISION  ●  ${visible.length} FACE  ●  ${lastDetectMs}ms`, 22 * S, H - 20 * S);
   ctx.restore();
 }
-const H_SAFE = ctx => ctx.canvas.height;
 
-function drawBox(ctx, box, color, label, glow, W) {
-  const lw = Math.max(2, W / 350), { x, y, width: w, height: h } = box, c = Math.min(w, h) * 0.25;
-  ctx.save();
-  ctx.strokeStyle = color; ctx.lineWidth = lw;
-  if (glow) { ctx.shadowColor = color; ctx.shadowBlur = 18; }
-  ctx.globalAlpha = 0.35; ctx.strokeRect(x, y, w, h); ctx.globalAlpha = 1;
-  ctx.lineWidth = lw * 2;
+function colorOf(st) { return st === 'emp' ? C_EMP : st === 'stranger' ? C_STRANGER : C_UNKNOWN; }
+
+function brackets(ctx, x, y, w, h, c) {
   ctx.beginPath();
   [[x, y + c, x, y, x + c, y], [x + w - c, y, x + w, y, x + w, y + c], [x + w, y + h - c, x + w, y + h, x + w - c, y + h], [x + c, y + h, x, y + h, x, y + h - c]]
     .forEach(([a, b, d, e, f, g]) => { ctx.moveTo(a, b); ctx.lineTo(d, e); ctx.lineTo(f, g); });
   ctx.stroke();
+}
+function tag(ctx, text, x, y, color, S, align = 'right', dark = false) {
+  const fs = Math.round(16 * S);
+  ctx.font = `bold ${fs}px Cairo, sans-serif`; ctx.direction = 'rtl';
+  const tw = ctx.measureText(text).width + fs * 1.2, th = fs * 1.7;
+  const lx = align === 'right' ? x - tw : x;
+  ctx.fillStyle = color; ctx.globalAlpha = 0.92;
+  ctx.beginPath(); ctx.roundRect ? ctx.roundRect(lx, y, tw, th, th / 2) : ctx.rect(lx, y, tw, th); ctx.fill();
+  ctx.globalAlpha = 1; ctx.fillStyle = dark ? '#2b1600' : '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, lx + tw / 2, y + th / 2 + 1);
+  return th;
+}
+
+function drawBodyHUD(ctx, b, st, emp, S, T) {
+  const color = colorOf(st), { x, y, width: w, height: h } = b;
+  ctx.save();
+  ctx.shadowColor = color; ctx.shadowBlur = 20 * S;
+  // تعبئة متدرجة خفيفة
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, color + '22'); g.addColorStop(1, color + '05');
+  ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+  // إطار متقطع متحرك
+  ctx.strokeStyle = color; ctx.lineWidth = 2 * S; ctx.globalAlpha = 0.7;
+  ctx.setLineDash([10 * S, 8 * S]); ctx.lineDashOffset = -T * 40 * S;
+  ctx.strokeRect(x, y, w, h);
+  ctx.setLineDash([]); ctx.globalAlpha = 1;
+  // زوايا سميكة
+  ctx.lineWidth = 5 * S; brackets(ctx, x, y, w, h, Math.min(w, h) * 0.14);
+  // خط مسح يتحرك على الجسم
+  const sy = y + ((T * 0.6) % 1) * h;
+  const sg = ctx.createLinearGradient(0, sy - 30 * S, 0, sy);
+  sg.addColorStop(0, color + '00'); sg.addColorStop(1, color + '66');
+  ctx.shadowBlur = 0; ctx.fillStyle = sg; ctx.fillRect(x, sy - 30 * S, w, 30 * S);
+  ctx.fillStyle = color; ctx.fillRect(x, sy, w, 2 * S);
+  // الشارة أسفل الجسم
+  const label = st === 'emp' ? `✓ موظف: ${emp?.name || ''}` : st === 'stranger' ? '⚠ شخص غريب – غير مسجل' : '◌ جاري التعرف…';
+  tag(ctx, label, x + w, y + h - 34 * S, color, S, 'right', st === 'pending');
+  ctx.restore();
+}
+
+function drawFaceHUD(ctx, b, t, emp, S, T, now, MP) {
+  const st = t.state, color = colorOf(st), { x, y, width: w, height: h } = b;
+  const cx = x + w / 2, cy = y + h / 2, R = Math.max(w, h) * 0.72;
+  // تأثير "القفل": الإطار يضيق من كبير لحجمه الطبيعي عند التعرف
+  const k = t.lockAt ? Math.min(1, (now - t.lockAt) / 450) : 1;
+  const grow = 1 + (1 - k) * 0.6;
+  const gw = w * grow, gh = h * grow, gx = cx - gw / 2, gy = cy - gh / 2;
+  ctx.save();
+  ctx.strokeStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 18 * S;
+
+  // حلقة دوارة حول الوجه
+  ctx.lineWidth = 2.5 * S;
+  ctx.beginPath(); ctx.arc(cx, cy, R, T * 1.8, T * 1.8 + Math.PI * 0.6); ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, R, T * 1.8 + Math.PI, T * 1.8 + Math.PI * 1.6); ctx.stroke();
+  ctx.globalAlpha = 0.35; ctx.lineWidth = 1 * S;
+  ctx.beginPath(); ctx.arc(cx, cy, R * 1.08, -T, -T + Math.PI * 1.3); ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // نبض أحمر للغريب
+  if (st === 'stranger') {
+    const p = (T * 1.2) % 1;
+    ctx.globalAlpha = 1 - p; ctx.lineWidth = 3 * S;
+    ctx.beginPath(); ctx.arc(cx, cy, R * (1 + p * 0.6), 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  // زوايا الوجه
+  ctx.lineWidth = 4 * S; brackets(ctx, gx, gy, gw, gh, Math.min(gw, gh) * 0.25);
+  // علامة التصويب
+  ctx.lineWidth = 1.5 * S; ctx.globalAlpha = 0.8;
+  [[cx, gy - 10 * S, cx, gy + 6 * S], [cx, gy + gh - 6 * S, cx, gy + gh + 10 * S], [gx - 10 * S, cy, gx + 6 * S, cy], [gx + gw - 6 * S, cy, gx + gw + 10 * S, cy]]
+    .forEach(([a, b2, c, d]) => { ctx.beginPath(); ctx.moveTo(a, b2); ctx.lineTo(c, d); ctx.stroke(); });
+  ctx.globalAlpha = 1;
+
+  // نقاط ملامح الوجه (68 نقطة)
+  if (t.pts && now - t.last < 400) {
+    ctx.shadowBlur = 6 * S; ctx.fillStyle = color;
+    const dx = b.x - (prefs.mirror ? (video.videoWidth - t.box.x - t.box.width) : t.box.x), dy = b.y - t.box.y;
+    for (let i = 0; i < t.pts.length; i += 2) {
+      const p = MP(t.pts[i]);
+      ctx.globalAlpha = 0.55 + 0.45 * Math.sin(T * 4 + i);
+      ctx.beginPath(); ctx.arc(p.x + dx, p.y + dy, 1.6 * S, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  // مسح الوجه أثناء التعرف
+  if (st === 'pending') {
+    const sy = gy + ((T * 1.4) % 1) * gh;
+    ctx.shadowBlur = 12 * S; ctx.fillStyle = color; ctx.fillRect(gx, sy, gw, 2 * S);
+  }
   ctx.shadowBlur = 0;
-  const fs = Math.max(14, Math.round(W / 42));
-  ctx.font = `bold ${fs}px Cairo, sans-serif`;
-  ctx.direction = 'rtl';
-  const tw = ctx.measureText(label).width + fs;
-  const ly = y - fs * 1.6 < 0 ? y + h + 4 : y - fs * 1.6;
-  ctx.fillStyle = color; ctx.globalAlpha = 0.9;
-  ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, ly, tw, fs * 1.5, fs / 3) : ctx.rect(x, ly, tw, fs * 1.5); ctx.fill();
-  ctx.globalAlpha = 1; ctx.fillStyle = color === C_UNKNOWN ? '#2b1600' : '#fff';
-  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-  ctx.fillText(label, x + tw - fs / 2, ly + fs * 0.78);
+
+  // بطاقة الهوية بجانب الوجه
+  const fs = Math.round(16 * S), cardW = 230 * S, cardH = st === 'emp' ? 78 * S : 58 * S;
+  // البطاقة فوق الوجه مباشرة (وتحته لو ما فيه مكان) عشان ما تختلط مع شخص ثاني
+  const cardX = Math.min(Math.max(4 * S, cx - cardW / 2), overlay.width - cardW - 4 * S);
+  let cardY = cy - R - 14 * S - cardH, below = false;
+  if (cardY < 4 * S) { cardY = cy + R + 14 * S; below = true; }
+  // خط يربط الوجه بالبطاقة
+  ctx.strokeStyle = color; ctx.lineWidth = 1.5 * S;
+  ctx.beginPath(); ctx.moveTo(cx, below ? cy + R : cy - R); ctx.lineTo(cx, below ? cardY : cardY + cardH); ctx.stroke();
+  ctx.fillStyle = 'rgba(12,5,28,.82)'; ctx.strokeStyle = color; ctx.lineWidth = 1.5 * S;
+  ctx.beginPath(); ctx.roundRect ? ctx.roundRect(cardX, cardY, cardW, cardH, 10 * S) : ctx.rect(cardX, cardY, cardW, cardH); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = color; ctx.fillRect(cardX + cardW - 4 * S, cardY + 8 * S, 4 * S, cardH - 16 * S);
+  ctx.direction = 'rtl'; ctx.textAlign = 'right'; ctx.textBaseline = 'top';
+  const tx = cardX + cardW - 14 * S;
+  if (st === 'emp' && emp) {
+    const im = empImg(emp), ph = cardH - 16 * S;
+    if (im) { ctx.save(); ctx.beginPath(); ctx.roundRect ? ctx.roundRect(cardX + 8 * S, cardY + 8 * S, ph, ph, 8 * S) : ctx.rect(cardX + 8 * S, cardY + 8 * S, ph, ph); ctx.clip(); ctx.drawImage(im, cardX + 8 * S, cardY + 8 * S, ph, ph); ctx.restore(); }
+    ctx.fillStyle = '#fff'; ctx.font = `bold ${fs}px Cairo, sans-serif`;
+    ctx.fillText(`${emp.focus ? '⭐ ' : ''}${emp.name}`, tx, cardY + 8 * S);
+    ctx.fillStyle = '#b9a7da'; ctx.font = `${Math.round(fs * 0.8)}px Cairo, sans-serif`;
+    ctx.fillText(emp.job || 'موظف', tx, cardY + 32 * S);
+    // شريط نسبة التطابق
+    const conf = confOf(t), barW = cardW - ph - 36 * S, bx2 = tx - barW;
+    ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.fillRect(bx2, cardY + 58 * S, barW, 6 * S);
+    ctx.fillStyle = color; ctx.fillRect(tx - barW * conf / 100, cardY + 58 * S, barW * conf / 100, 6 * S);
+    ctx.fillStyle = '#e9d5ff'; ctx.font = `bold ${Math.round(fs * 0.7)}px Cairo, sans-serif`; ctx.textAlign = 'left';
+    ctx.fillText(`${conf}%`, cardX + ph + 14 * S, cardY + 52 * S);
+  } else {
+    ctx.fillStyle = st === 'stranger' ? '#fecdd3' : '#fde68a'; ctx.font = `bold ${fs}px Cairo, sans-serif`;
+    ctx.fillText(st === 'stranger' ? '⚠ شخص غريب' : t.small ? '↔ اقترب من الكاميرا' : '◌ جاري التحليل…', tx, cardY + 8 * S);
+    ctx.fillStyle = '#b9a7da'; ctx.font = `${Math.round(fs * 0.78)}px Cairo, sans-serif`;
+    ctx.fillText(st === 'stranger' ? 'غير مسجل في النظام · تم الحفظ' : 'مطابقة البصمة مع الموظفين', tx, cardY + 32 * S);
+  }
   ctx.restore();
 }
 
@@ -544,28 +713,22 @@ function focusDuration(id, r) {
   return (db.focusTrack[id] || []).reduce((s, x) => s + Math.max(0, Math.min(x.end, b) - Math.max(x.start, a)), 0);
 }
 
-function handleStranger(r, now) {
-  const d = r.descriptor;
-  let t = strangerTracks.find(t => faceapi.euclideanDistance(t.desc, d) < 0.55);
-  if (!t) { t = { desc: d, frames: 0, last: now, alerted: false }; strangerTracks.push(t); }
-  t.frames++; t.last = now; t.desc = d;
-  if (t.alerted || t.frames < db.settings.strangerFrames) return;
-  t.alerted = true;
-
+function raiseStranger(t, now) {
+  const d = t.desc;
+  playAlarm();
+  announce('تنبيه، شخص غريب أمام الكاميرا', 'stranger', 20000, true);
   // نفس الغريب خلال آخر 10 دقائق؟ نحدث التنبيه بدل ما نكرره
-  const recent = db.alerts.find(a => now - (a.lastTime || a.time) < 10 * 60000 && a.desc && faceapi.euclideanDistance(new Float32Array(a.desc), d) < 0.5);
-  announce('تنبيه، شخص غريب أمام الكاميرا', 'stranger', 20000);
+  const recent = db.alerts.find(a => now - (a.lastTime || a.time) < 10 * 60000 && a.desc && fdist(a.desc, d) < 0.5);
   if (recent) {
     recent.count = (recent.count || 1) + 1; recent.lastTime = now;
     enqueue('POST', '/api/alerts', recent);
+    toast('🚨 نفس الشخص الغريب ظهر مرة ثانية', 'danger');
     return;
   }
-
-  const alert = { id: uid(), time: now, lastTime: now, photo: cropFace(video, r.detection.box), desc: roundDesc(d), seen: false, count: 1 };
+  const alert = { id: uid(), time: now, lastTime: now, photo: cropFace(video, t.det.detection.box), desc: roundDesc(d), seen: false, count: 1 };
   db.alerts.unshift(alert);
   if (db.alerts.length > 100) db.alerts.length = 100;
   enqueue('POST', '/api/alerts', alert);
-  playAlarm();
   toast('🚨 <b>إنذار:</b> شخص غريب غير مسجل أمام الكاميرا!', 'danger');
   notify('🚨 نبيه – شخص غريب', 'تم رصد شخص غير مسجل كموظف أمام الكاميرا');
   flashTitle('🚨 شخص غريب!');
@@ -596,8 +759,10 @@ function addFeed(html, cls = '') {
 function renderLiveFaces() {
   const el = $('#liveFaces');
   if (!liveFaces.length) { el.innerHTML = `<div class="empty">${running ? 'لا توجد وجوه حالياً' : 'شغّل الكاميرا لبدء المراقبة'}</div>`; return; }
-  el.innerHTML = liveFaces.map(f => f.emp
-    ? `<div class="item ${f.emp.focus ? 'focus' : ''}"><img src="${f.emp.photo || AVATAR}"><div class="grow"><b>${f.emp.focus ? '⭐ ' : ''}${esc(f.emp.name)}</b><small>${esc(f.emp.job || 'موظف')} · دخل ${countTxt(logsIn('today', f.emp.id).length)} اليوم</small></div><span class="tag ok">${f.conf}%</span></div>`
+  el.innerHTML = liveFaces.map(f => f.state === 'pending'
+    ? `<div class="item"><img src="${AVATAR}"><div class="grow"><b>◌ جاري التعرف…</b><small>تحليل بصمة الوجه</small></div><span class="tag late">…</span></div>`
+    : f.emp
+    ?`<div class="item ${f.emp.focus ? 'focus' : ''}"><img src="${f.emp.photo || AVATAR}"><div class="grow"><b>${f.emp.focus ? '⭐ ' : ''}${esc(f.emp.name)}</b><small>${esc(f.emp.job || 'موظف')} · دخل ${countTxt(logsIn('today', f.emp.id).length)} اليوم</small></div><span class="tag ok">${f.conf}%</span></div>`
     : `<div class="item stranger"><img src="${STRANGER_IMG}"><div class="grow"><b>شخص غريب</b><small>غير مسجل في النظام</small></div><span class="tag bad">⚠</span></div>`
   ).join('');
 }
@@ -1163,6 +1328,15 @@ function bindSettings() {
   };
   $('#btnSpeak').onclick = () => { prefs.speak = !prefs.speak; savePrefs(); fillSettings(); };
   $('#btnTestSound').onclick = () => { const o = prefs.sound; prefs.sound = true; playAlarm(); setTimeout(playChime, 1300); prefs.sound = o; };
+  $('#btnTestVoice').onclick = () => {
+    if (!('speechSynthesis' in window)) return toast('هذا المتصفح لا يدعم النطق', 'warn');
+    pickVoice();
+    const was = prefs.voice; prefs.voice = true;
+    announce('أهلاً، أنا نبيه. تنبيه، شخص غريب أمام الكاميرا', 'test', 0, true);
+    prefs.voice = was;
+    if (arVoice) toast(`🗣️ الصوت المستخدم: ${esc(arVoice.name)}${arVoice.localService ? ' (على الجهاز – سريع)' : ' (من الإنترنت – قد يتأخر)'}`, 'success');
+    else toast('⚠ ما لقيت صوت عربي في جهازك. ثبّته من إعدادات ويندوز: الوقت واللغة ← الكلام ← إضافة أصوات ← العربية، أو استخدم متصفح Edge.', 'warn');
+  };
   $('#btnTestNotify').onclick = async () => {
     if (!('Notification' in window)) return toast('هذا المتصفح لا يدعم الإشعارات', 'warn');
     if (!(await askNotifyPermission())) return toast('الإشعارات مرفوضة. اضغط على 🔒 بجانب رابط الموقع وفعّل "الإشعارات" ثم حدّث الصفحة', 'warn');
@@ -1200,7 +1374,10 @@ function bindEvents() {
   const toggleCam = () => running ? stopCamera() : startCamera();
   $('#btnCam').onclick = toggleCam; $('#btnCam2').onclick = toggleCam;
   $('#camSelect').onchange = async () => { prefs.camera = $('#camSelect').value; savePrefs(); if (running) { stopCamera(); await startCamera(); } };
-  $('#btnFull').onclick = () => document.fullscreenElement ? document.exitFullscreen() : $('#stage').requestFullscreen?.();
+  const applyMirror = () => { $('#stage').classList.toggle('mirror', !!prefs.mirror); $('#btnMirror').classList.toggle('primary', !!prefs.mirror); };
+  applyMirror();
+  $('#btnMirror').onclick = () => { prefs.mirror = !prefs.mirror; savePrefs(); applyMirror(); toast(prefs.mirror ? '↔️ وضع المرآة مفعّل' : '↔️ وضع المرآة مطفي'); };
+  $('#btnFull').onclick =() => document.fullscreenElement ? document.exitFullscreen() : $('#stage').requestFullscreen?.();
   $('#btnLogout').onclick = () => { if (!running || confirm('الكاميرا تعمل، متأكد تبي تسجل خروج؟')) { stopCamera(); logout(); } };
 
   $('#empForm').onsubmit = saveEmployee;
@@ -1303,6 +1480,7 @@ async function init() {
   flush();
 
   setInterval(() => { if (currentView === 'dashboard') renderDashboard(); }, 20000);
+  requestAnimationFrame(renderFrame);
   setInterval(poll, 10000);
   setInterval(pushPresence, 10000);
   setInterval(flush, 15000);

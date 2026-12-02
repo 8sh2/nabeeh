@@ -1,23 +1,11 @@
 'use strict';
-const TOKEN_KEY = 'nabeeh_token';
-const $ = s => document.querySelector(s);
-
-// أزرار التواصل مع خدمة العملاء (مستخدمة أيضاً في التطبيق)
-function contactButtons(s, text = 'السلام عليكم، أبي أشترك في نظام نبيه للمراقبة الذكية') {
-  const msg = encodeURIComponent(text);
-  return [
-    s.whatsapp && `<a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/${s.whatsapp}?text=${msg}">💬 واتساب</a>`,
-    s.phone && `<a class="btn ghost" href="tel:${s.phone.replace(/[^\d+]/g, '')}">📞 <span dir="ltr">${s.phone}</span></a>`,
-    s.email && `<a class="btn ghost" href="mailto:${s.email}?subject=${encodeURIComponent('الاشتراك في نبيه')}&body=${msg}">✉️ ${s.email}</a>`,
-  ].filter(Boolean).join('');
-}
+// يعتمد على common.js
 
 async function init() {
   // لو مسجل دخول من قبل
-  const t = localStorage.getItem(TOKEN_KEY);
-  if (t) {
+  if (TOKEN) {
     try {
-      const r = await fetch('/api/me', { headers: { Authorization: 'Bearer ' + t } });
+      const r = await fetch('/api/me', { headers: { Authorization: 'Bearer ' + TOKEN } });
       if (r.ok) { const j = await r.json(); return location.replace(j.user.role === 'owner' ? '/owner' : '/'); }
     } catch (e) { }
     localStorage.removeItem(TOKEN_KEY);
@@ -38,7 +26,7 @@ async function init() {
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || 'تعذر تسجيل الدخول');
-      localStorage.setItem(TOKEN_KEY, j.token);
+      setToken(j.token);
       location.replace(j.user.role === 'owner' ? '/owner' : '/');
     } catch (ex) {
       err.textContent = ex.message === 'Failed to fetch' ? 'تعذر الاتصال بالخادم، تأكد من الإنترنت' : ex.message;

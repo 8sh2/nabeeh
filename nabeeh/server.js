@@ -46,6 +46,7 @@ const SCHEMA = [
      time double precision NOT NULL, last_time double precision NOT NULL, photo text DEFAULT '',
      descriptor jsonb, count integer DEFAULT 1, seen boolean DEFAULT false, updated_at double precision NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS alerts_company ON alerts(company_id, updated_at)`,
+  `CREATE TABLE IF NOT EXISTS platform (key text PRIMARY KEY, value text)`,
   `CREATE TABLE IF NOT EXISTS settings (
      company_id text PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE, data jsonb NOT NULL DEFAULT '{}')`,
 ];
@@ -166,6 +167,20 @@ const cid = req => req.company.id;
 /* ---------- عام ---------- */
 app.get('/api/health', (req, res) => res.json({ ok: true, time: Date.now() }));
 app.get('/api/config', (req, res) => res.json({ support: SUPPORT }));
+
+// شعار المنصة (يغيره مالك المنصة)
+app.get('/api/branding', async (req, res) => {
+  const [r] = await q(`SELECT value FROM platform WHERE key='logo'`);
+  res.set('Cache-Control', 'no-cache').json({ logo: r?.value || '' });
+});
+app.put('/api/owner/branding', owner, async (req, res) => {
+  const logo = String(req.body?.logo || '');
+  if (logo && (!/^data:image\/(png|jpeg|webp|gif|svg\+xml);base64,/.test(logo) || logo.length > 700000))
+    throw bad('الصورة لازم تكون PNG أو JPG أو SVG وحجمها أقل من 500 كيلوبايت');
+  if (logo) await q(`INSERT INTO platform (key,value) VALUES ('logo',$1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [logo]);
+  else await q(`DELETE FROM platform WHERE key='logo'`);
+  res.json({ ok: true });
+});
 
 app.post('/api/login', async (req, res) => {
   const username = cleanUser(req.body?.username), password = String(req.body?.password || '').trim();

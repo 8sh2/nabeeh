@@ -171,6 +171,52 @@ async function onAction(e) {
   } catch (ex) { toast(esc(ex.message), 'danger'); }
 }
 
+// تغيير شعار المنصة: يظهر في صفحة الدخول ولوحات كل الشركات وأيقونة المتصفح
+function resizeToPng(file, max = 256) {
+  return new Promise((res, rej) => {
+    if (file.type === 'image/svg+xml') { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; return fr.readAsDataURL(file); }
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src); res(c.toDataURL('image/png'));
+    };
+    img.onerror = rej; img.src = URL.createObjectURL(file);
+  });
+}
+function changeLogo() {
+  const current = $('.logo').innerHTML;
+  openModal(`<h2 style="margin-bottom:6px">🎨 شعار المنصة</h2>
+    <p class="muted small">يظهر في صفحة الدخول، ولوحات كل الشركات، وأيقونة تبويب المتصفح. يفضّل صورة مربعة PNG بخلفية شفافة.</p>
+    <div class="logo-preview" id="logoPrev">${current}</div>
+    <div class="btn-row" style="justify-content:center">
+      <label class="btn primary" for="logoFile">🖼️ اختيار صورة</label>
+      <input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden />
+      <button class="btn ghost" id="logoSave" disabled>💾 حفظ</button>
+      <button class="btn danger" id="logoReset">↩ الشعار الأصلي</button>
+    </div>`);
+  let data = '';
+  $('#logoFile').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      data = await resizeToPng(f);
+      if (data.length > 650000) { data = ''; return toast('الصورة كبيرة، اختر صورة أصغر', 'warn'); }
+      $('#logoPrev').innerHTML = `<img src="${data}" alt="">`;
+      $('#logoSave').disabled = false; $('#logoSave').classList.add('primary');
+    } catch (ex) { toast('تعذر قراءة الصورة', 'danger'); }
+  };
+  $('#logoSave').onclick = async () => {
+    try { await api('PUT', '/api/owner/branding', { logo: data }); localStorage.setItem(LOGO_KEY, data); setLogo(data); closeModal(); toast('✅ تم تغيير الشعار لكل المنصة', 'success'); }
+    catch (ex) { toast(esc(ex.message), 'danger'); }
+  };
+  $('#logoReset').onclick = async () => {
+    if (!confirm('ترجع لشعار نبيه الأصلي؟')) return;
+    try { await api('PUT', '/api/owner/branding', { logo: '' }); localStorage.removeItem(LOGO_KEY); location.reload(); }
+    catch (ex) { toast(esc(ex.message), 'danger'); }
+  };
+}
+
 function changePassword() {
   openModal(`<h2 style="margin-bottom:14px">🔑 تغيير الرمز</h2>
     <form id="fPass">
@@ -194,6 +240,7 @@ async function init() {
   $('#btnNew').onclick = newCompany;
   $('#btnLogout').onclick = logout;
   $('#btnPass').onclick = changePassword;
+  $('#btnLogo').onclick = changeLogo;
   $('#search').oninput = render;
   $('#companies').onclick = onAction;
   $('#modalX').onclick = closeModal;

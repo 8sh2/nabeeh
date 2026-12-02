@@ -120,8 +120,10 @@
           <div class="cam-toolbar">
             <select id="camSelect"><option value="">الكاميرا الافتراضية</option></select>
             <button class="btn primary" id="btnCam">▶ تشغيل الكاميرا</button>
+            <button class="btn ghost" id="btnMirror" title="وضع المرآة">↔️ مرآة</button>
             <button class="btn ghost" id="btnFull" title="ملء الشاشة">⛶</button>
             <span class="chip">الوجوه: <b id="faceCount">0</b></span>
+            <span class="chip">⚡ <b id="speedVal">—</b> ms</span>
           </div>
           <div class="stage" id="stage">
             <video id="video" playsinline muted></video>
@@ -326,7 +328,10 @@
             <label class="check"><input type="checkbox" id="setSound" /> <span>🔊 صوت الإنذارات</span></label>
             <label class="check"><input type="checkbox" id="setVoice" /> <span>🗣️ الإعلان الصوتي (يقول اسم الموظف وينبه من الغريب)</span></label>
             <label class="check"><input type="checkbox" id="setNotify" /> <span>🔔 إشعارات المتصفح</span></label>
-            <button class="btn ghost small" id="btnTestSound">تجربة الصوت</button>
+            <div class="btn-row" style="margin-top:4px">
+              <button class="btn ghost small" id="btnTestSound">🔊 تجربة الإنذار</button>
+              <button class="btn ghost small" id="btnTestVoice">🗣️ تجربة الإعلان الصوتي</button>
+            </div>
           </div>
         </div>
 
